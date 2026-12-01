@@ -659,3 +659,16 @@ def test_legs_of_another_user_are_not_fetched(
     collector(session, user, multisport).sync(since=TODAY, today=TODAY)
 
     assert multisport.count("get_activity") == 0
+
+
+def test_leg_that_cannot_be_read_is_reported_every_sync(
+    session: Session, user: User, multisport: FakeGarmin
+) -> None:
+    multisport.whole["32"] = {"activityId": 32, "summaryDTO": {}}
+
+    first = collector(session, user, multisport).sync(since=TODAY, today=TODAY)
+    second = collector(session, user, multisport).sync(since=TODAY, today=TODAY)
+
+    for result in (first, second):
+        assert result.errors == ["multisport_leg 32: no activity in the answer"]
+    assert multisport.count("get_activity") == 3

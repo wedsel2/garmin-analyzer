@@ -202,6 +202,10 @@ class Collector:
                 stored = self.stored_endpoints(key)
                 if LEG_ENDPOINT not in stored:
                     self.fetch(LEG_ENDPOINT, key, "get_activity", key)
+                if LEG_ENDPOINT in self.stored_endpoints(key) and not self.has_activity(child_id):
+                    # Stored but not understood: said every sync until the parser
+                    # is fixed, as the stored answer is not asked for again.
+                    self.result.errors.append(f"{LEG_ENDPOINT} {key}: no activity in the answer")
                 for endpoint, method in ACTIVITY_ENDPOINTS.items():
                     # The response for the activity is what the leg is stored as.
                     if endpoint != "activity" and endpoint not in stored:
@@ -290,6 +294,16 @@ class Collector:
                     RawPayload.user_id == self.user_id, RawPayload.resource_key == key
                 )
             )
+        )
+
+    def has_activity(self, activity_id: int) -> bool:
+        return (
+            self.session.scalar(
+                select(Activity.activity_id).where(
+                    Activity.user_id == self.user_id, Activity.activity_id == activity_id
+                )
+            )
+            is not None
         )
 
     def has_file(self, activity_id: str) -> bool:
