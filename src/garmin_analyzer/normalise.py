@@ -38,6 +38,7 @@ from garmin_analyzer.normalise_activities import (
     activity_rows,
     hr_zone_rows,
     lap_rows,
+    leg_rows,
     power_zone_rows,
 )
 from garmin_analyzer.normalise_training import (
@@ -272,6 +273,7 @@ NORMALISERS: dict[str, list[tuple[type[Base], Parser]]] = {
     "cycling_ftp": [(PowerThreshold, power_threshold_rows)],
     "lactate_threshold": [(PowerThreshold, power_threshold_rows)],
     "activity_summary": [(Activity, activity_rows)],
+    "multisport_leg": [(Activity, leg_rows)],
     "activity_splits": [(ActivityLap, lap_rows)],
 }
 

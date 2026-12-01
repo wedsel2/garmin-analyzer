@@ -299,6 +299,14 @@ later: the single-activity chart reads the stored details response, and the
 table can be filled from the original files when analysis across activities
 needs it. See [ADR 12](adr/0012-activities-stored-in-full.md).
 
+Garmin's activity list leaves out the legs of a multi-sport activity, such as
+its run or its strength block. The collector reads their ids from the stored
+response for the whole activity and fetches each leg like an activity of its
+own; its summary row comes from the response for that one activity (endpoint
+`multisport_leg`). Every sync looks at all stored multi-sport activities, so
+the legs of earlier ones are filled in too. See
+[ADR 25](adr/0025-multisport-legs-fetched-through-the-parent.md).
+
 Still raw-only, because the sample account had no data to build against: pulse
 ox, endurance score, hill score, and lactate threshold heart rate and speed.
   Garmin marks unmeasured points with negative numbers; parsers drop them.

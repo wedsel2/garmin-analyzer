@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,8 @@ class FakeGarmin(GarminSession):
         self.calls: list[tuple[Any, ...]] = []
         self.failures: dict[str, Exception] = {}
         self.activities: list[dict[str, Any]] = [fixture("activities")[0]]
+        # Activity id -> the response for that one activity.
+        self.whole: dict[str, Any] = {}
         self.current_tokens = "tokens-after-sync"
 
     def tokens(self) -> str:
@@ -62,6 +64,8 @@ class FakeGarmin(GarminSession):
             raise self.failures[method]
         if method == "get_user_summary":
             return fixture("user_summary") | {"calendarDate": args[0]}
+        if method == "get_activity":
+            return self.whole.get(args[0], {})
         if method == "get_activities_by_date":
             return self.activities
         if method == "get_activity_hr_in_timezones":
@@ -550,3 +554,108 @@ def test_interrupted_catch_up_is_tried_again_next_time(
     run(session, user, cipher)
 
     assert len(summary_days(linked)) == 14
+
+
+def leg(activity_id: int, type_key: str) -> dict[str, Any]:
+    """Made up: the response for one leg of a multi-sport activity, with what is read of it."""
+    return {
+        "activityId": activity_id,
+        "activityTypeDTO": {"typeKey": type_key},
+        "summaryDTO": {"startTimeGMT": "2026-01-14T18:00:00.0", "duration": 1200.0},
+    }
+
+
+@pytest.fixture
+def multisport(garmin: FakeGarmin) -> FakeGarmin:
+    """A day with one multi-sport activity of a run and a strength block."""
+    garmin.activities = [fixture("activities")[1]]
+    garmin.whole = {
+        "14": {"activityId": 14, "metadataDTO": {"childIds": [31, 32]}},
+        "31": leg(31, "running"),
+        "32": leg(32, "strength_training"),
+    }
+    return garmin
+
+
+def test_legs_of_a_multisport_activity_are_stored_as_activities(
+    session: Session, user: User, multisport: FakeGarmin
+) -> None:
+    result = collector(session, user, multisport).sync(since=TODAY, today=TODAY)
+
+    assert result.errors == []
+    stored = session.execute(
+        select(Activity.activity_id, Activity.type_key, Activity.is_parent).order_by(
+            Activity.activity_id
+        )
+    ).all()
+    assert stored == [
+        (14, "multi_sport", True),
+        (31, "running", False),
+        (32, "strength_training", False),
+    ]
+    assert raw_count(session, "multisport_leg") == 2
+    # Each leg is asked for once, and its sets, zones and file like any activity.
+    assert [call for call in multisport.calls if call[0] == "get_activity"] == [
+        ("get_activity", "14"),
+        ("get_activity", "31"),
+        ("get_activity", "32"),
+    ]
+    assert ("get_activity_exercise_sets", "32") in multisport.calls
+    assert ("download_original", "32") in multisport.calls
+    assert set(session.scalars(select(ActivityZone.activity_id))) == {14, 31, 32}
+
+
+def test_stored_legs_are_not_asked_for_again(
+    session: Session, user: User, multisport: FakeGarmin
+) -> None:
+    collector(session, user, multisport).sync(since=TODAY, today=TODAY)
+    multisport.calls.clear()
+
+    collector(session, user, multisport).sync(since=TODAY, today=TODAY)
+
+    assert not any(call[1:] in {("31",), ("32",)} for call in multisport.calls)
+
+
+def test_legs_of_an_earlier_multisport_activity_are_filled_in(
+    session: Session, user: User, multisport: FakeGarmin
+) -> None:
+    # Stored before legs were collected, and no longer in the range a sync lists.
+    session.add_all(
+        [
+            Activity(
+                user_id=user.id,
+                activity_id=14,
+                start_at=datetime(2025, 6, 1, tzinfo=UTC),
+                type_key="multi_sport",
+                is_parent=True,
+            ),
+            RawPayload(
+                user_id=user.id,
+                endpoint="activity",
+                resource_key="14",
+                payload=multisport.whole["14"],
+            ),
+        ]
+    )
+    session.commit()
+    multisport.activities = []
+
+    collector(session, user, multisport).sync(since=TODAY, today=TODAY)
+
+    legs = session.scalars(select(Activity.activity_id).where(Activity.is_parent.is_(False))).all()
+    assert sorted(legs) == [31, 32]
+
+
+def test_legs_of_another_user_are_not_fetched(
+    session: Session, user: User, multisport: FakeGarmin
+) -> None:
+    other = User(email="other@example.com", password_hash="!")  # noqa: S106
+    session.add(other)
+    session.commit()
+    collector(session, other, multisport).sync(since=TODAY, today=TODAY)
+    multisport.calls.clear()
+    multisport.activities = []
+
+    collector(session, user, multisport).sync(since=TODAY, today=TODAY)
+
+    assert multisport.count("get_activity") == 0
