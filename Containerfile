@@ -80,6 +80,10 @@ FROM python:3.14-slim-trixie
 
 # Pick up Debian security fixes newer than the base image, and drop pip: the
 # runtime never installs packages and pip's vendored libraries trip the image scan.
+# CI sets APT_REFRESH to the date: a changed build argument invalidates the cache
+# for the RUN below, so this layer is never more than a day old and fixes
+# published after the base image are not missed.
+ARG APT_REFRESH=unset
 RUN apt-get update \
     && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/* \

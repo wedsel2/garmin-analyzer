@@ -85,6 +85,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Rebuilds the apt-get upgrade layer once a day instead of reusing it from
+      # the cache, so Debian security fixes reach the image (and the scan).
+      - name: Date for the apt refresh
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -92,7 +97,9 @@ jobs:
           file: Containerfile
           load: true
           tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
-          build-args: REVISION=${{ github.sha }}
+          build-args: |
+            REVISION=${{ github.sha }}
+            APT_REFRESH=${{ steps.date.outputs.today }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
