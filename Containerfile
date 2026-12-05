@@ -11,7 +11,7 @@ ARG HTMX_VERSION=2.0.11
 # Set by the build to the architecture the image is for.
 ARG TARGETARCH
 
-FROM python:3.14-slim-trixie AS builder
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.21 /uv /bin/uv
 
@@ -37,13 +37,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # is needed (ADR 7). The downloads are checked against pinned checksums: when
 # Renovate raises a version, put in the new checksums by hand. Only the CLI for
 # the architecture being built is fetched.
-FROM python:3.14-slim-trixie AS tailwind-amd64
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS tailwind-amd64
 ARG TAILWIND_VERSION
 ADD --checksum=sha256:e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc --chmod=755 \
     https://github.com/tailwindlabs/tailwindcss/releases/download/v${TAILWIND_VERSION}/tailwindcss-linux-x64 \
     /usr/local/bin/tailwindcss
 
-FROM python:3.14-slim-trixie AS tailwind-arm64
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS tailwind-arm64
 ARG TAILWIND_VERSION
 ADD --checksum=sha256:ffcd0d21dbd7c605dc12743ff0c0b47debc963c86b399674084c1c8f2c96ecad --chmod=755 \
     https://github.com/tailwindlabs/tailwindcss/releases/download/v${TAILWIND_VERSION}/tailwindcss-linux-arm64 \
@@ -76,7 +76,7 @@ ADD --checksum=sha256:d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b40
 COPY --from=css /out/app.css /app.css
 
 
-FROM python:3.14-slim-trixie
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 # Pick up Debian security fixes newer than the base image, and drop pip: the
 # runtime never installs packages and pip's vendored libraries trip the image scan.
