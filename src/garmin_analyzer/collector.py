@@ -13,14 +13,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from garmin_analyzer.garmin import GarminError, GarminSession, RateLimited, RelinkRequired
 from garmin_analyzer.links import mark_needs_relink, open_link, save_tokens, sync_lock
-from garmin_analyzer.models import GarminLink, RawFile, RawPayload
+from garmin_analyzer.models import Activity, GarminLink, RawFile, RawPayload
 from garmin_analyzer.normalise import normalise
+from garmin_analyzer.normalise_activities import child_ids
 from garmin_analyzer.tokens import TokenCipher
 
 # Endpoint name -> library method. The name is what raw payloads are stored
@@ -78,6 +79,9 @@ ACTIVITY_ENDPOINTS = {
     "activity_exercise_sets": "get_activity_exercise_sets",
 }
 
+# A leg of a multi-sport activity: the response for that one activity, stored
+# under its own name because it, not the list, gives the leg its summary row.
+LEG_ENDPOINT = "multisport_leg"
 ACTIVITY_FILE_KIND = "activity_original"
 ACCOUNT_KEY = "-"
 # Garmin still changes yesterday's data today (sleep, late device syncs).
@@ -131,6 +135,7 @@ class Collector:
             self.sync_day(day, refetch=True)
         self.sync_range(since, today)
         self.sync_activities(since, today)
+        self.sync_legs()
         for position, day in enumerate(days[REFETCH_DAYS:], start=REFETCH_DAYS):
             self.sync_day(day, refetch=position < refetch_days)
         return self.result
@@ -170,6 +175,44 @@ class Collector:
             if not self.has_file(activity_id):
                 self.fetch_file(activity_id)
             self.commit()
+
+    def sync_legs(self) -> None:
+        """The legs of every stored multi-sport activity that are not stored yet.
+
+        The activity list leaves the legs out; the response for the whole
+        activity names them. Looking at all stored multi-sport activities, not
+        only those of this sync, also fills in legs of earlier ones.
+        """
+        parents = self.session.scalars(
+            select(RawPayload.payload)
+            .join(
+                Activity,
+                (Activity.user_id == RawPayload.user_id)
+                & (cast(Activity.activity_id, String) == RawPayload.resource_key),
+            )
+            .where(
+                RawPayload.user_id == self.user_id,
+                RawPayload.endpoint == "activity",
+                Activity.is_parent.is_(True),
+            )
+        ).all()
+        for parent in parents:
+            for child_id in child_ids(parent):
+                key = str(child_id)
+                stored = self.stored_endpoints(key)
+                if LEG_ENDPOINT not in stored:
+                    self.fetch(LEG_ENDPOINT, key, "get_activity", key)
+                if LEG_ENDPOINT in self.stored_endpoints(key) and not self.has_activity(child_id):
+                    # Stored but not understood: said every sync until the parser
+                    # is fixed, as the stored answer is not asked for again.
+                    self.result.errors.append(f"{LEG_ENDPOINT} {key}: no activity in the answer")
+                for endpoint, method in ACTIVITY_ENDPOINTS.items():
+                    # The response for the activity is what the leg is stored as.
+                    if endpoint != "activity" and endpoint not in stored:
+                        self.fetch(endpoint, key, method, key)
+                if not self.has_file(key):
+                    self.fetch_file(key)
+                self.commit()
 
     def commit(self) -> None:
         self.before_commit()
@@ -251,6 +294,16 @@ class Collector:
                     RawPayload.user_id == self.user_id, RawPayload.resource_key == key
                 )
             )
+        )
+
+    def has_activity(self, activity_id: int) -> bool:
+        return (
+            self.session.scalar(
+                select(Activity.activity_id).where(
+                    Activity.user_id == self.user_id, Activity.activity_id == activity_id
+                )
+            )
+            is not None
         )
 
     def has_file(self, activity_id: str) -> bool:

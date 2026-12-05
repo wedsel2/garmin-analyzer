@@ -30,6 +30,7 @@ the old one.
 | [22](0022-sync-on-request-through-the-worker.md) | A user asks for a sync on the account page and the worker runs it | Accepted |
 | [23](0023-renovate-runs-all-monday-and-tracks-tool-versions.md) | Renovate runs all of Monday, also checks OSV, and tracks tool versions set in workflows | Superseded by [24](0024-lockfile-and-security-updates-are-released.md) |
 | [24](0024-lockfile-and-security-updates-are-released.md) | Lockfile maintenance and security updates are committed as fixes and released | Accepted |
+| [25](0025-multisport-legs-fetched-through-the-parent.md) | Fetch the legs of a multi-sport activity through the activity itself | Accepted |
 
 New records use the same sections: Context, Decision, Alternatives considered,
 Consequences.

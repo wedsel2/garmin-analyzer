@@ -38,6 +38,34 @@ ACTIVITY_FIELDS = {
     "start_longitude": "startLongitude",
 }
 
+# Column -> field of the summary in the response for one activity, which is
+# what a leg of a multi-sport activity is read from: the list leaves legs out.
+LEG_FIELDS = {
+    "duration_s": "duration",
+    "moving_duration_s": "movingDuration",
+    "elapsed_duration_s": "elapsedDuration",
+    "distance_m": "distance",
+    "elevation_gain_m": "elevationGain",
+    "elevation_loss_m": "elevationLoss",
+    "avg_speed_mps": "averageSpeed",
+    "max_speed_mps": "maxSpeed",
+    "calories": "calories",
+    "avg_hr": "averageHR",
+    "max_hr": "maxHR",
+    "avg_power": "averagePower",
+    "max_power": "maxPower",
+    "norm_power": "normalizedPower",
+    "aerobic_training_effect": "trainingEffect",
+    "anaerobic_training_effect": "anaerobicTrainingEffect",
+    "training_effect_label": "trainingEffectLabel",
+    "training_load": "activityTrainingLoad",
+    "steps": "steps",
+    "moderate_intensity_min": "moderateIntensityMinutes",
+    "vigorous_intensity_min": "vigorousIntensityMinutes",
+    "start_latitude": "startLatitude",
+    "start_longitude": "startLongitude",
+}
+
 LAP_FIELDS = {
     "distance_m": "distance",
     "duration_s": "duration",
@@ -88,6 +116,41 @@ def activity_rows(payload: Any) -> list[Row]:
         }
         rows.append(row)
     return rows
+
+
+def child_ids(payload: Any) -> list[int]:
+    """The legs of a multi-sport activity, from the response for that one activity."""
+    if not isinstance(payload, dict):
+        return []
+    metadata = payload.get("metadataDTO")
+    ids = (metadata.get("childIds") if isinstance(metadata, dict) else None) or payload.get(
+        "childIds"
+    )
+    if not isinstance(ids, list):
+        return []
+    return [i for i in ids if isinstance(i, int) and not isinstance(i, bool) and i > 0]
+
+
+def leg_rows(payload: Any) -> list[Row]:
+    """A leg of a multi-sport activity, from the response for that one activity."""
+    if not isinstance(payload, dict) or not payload.get("activityId"):
+        return []
+    summary = payload.get("summaryDTO")
+    if not isinstance(summary, dict) or not summary.get("startTimeGMT"):
+        return []
+    metadata = payload.get("metadataDTO")
+    row: Row = {column: summary.get(field) for column, field in LEG_FIELDS.items()}
+    row |= {
+        "activity_id": payload["activityId"],
+        "name": payload.get("activityName"),
+        "start_at": from_gmt_text(summary["startTimeGMT"]),
+        "type_key": (payload.get("activityTypeDTO") or {}).get("typeKey"),
+        "avg_cadence": first_present(summary, LAP_CADENCE_FIELDS),
+        "lap_count": metadata.get("lapCount") if isinstance(metadata, dict) else None,
+        "location_name": payload.get("locationName"),
+        "is_parent": False,
+    }
+    return [row]
 
 
 def lap_rows(payload: Any) -> list[Row]:

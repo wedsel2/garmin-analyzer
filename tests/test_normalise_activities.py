@@ -14,8 +14,10 @@ from garmin_analyzer.models import Activity, ActivityLap, ActivityZone, RawFile,
 from garmin_analyzer.normalise import normalise
 from garmin_analyzer.normalise_activities import (
     activity_rows,
+    child_ids,
     hr_zone_rows,
     lap_rows,
+    leg_rows,
     power_zone_rows,
 )
 
@@ -160,3 +162,86 @@ def test_raw_file_round_trip_and_uniqueness(session: Session, user: User) -> Non
     session.add(RawFile(user_id=user.id, kind="activity_original", resource_key="1", content=b""))
     with pytest.raises(IntegrityError):
         session.commit()
+
+
+def leg(activity_id: int = 31, **summary: Any) -> dict[str, Any]:
+    """The response for one activity, as Garmin gives it for a leg of a multi-sport activity.
+
+    Made up, with the fields the parser reads.
+    """
+    return {
+        "activityId": activity_id,
+        "activityName": "Strength",
+        "activityTypeDTO": {"typeId": 13, "typeKey": "strength_training"},
+        "locationName": "Gym",
+        "metadataDTO": {"lapCount": 4, "childIds": None},
+        "summaryDTO": {
+            "startTimeGMT": "2026-01-14T18:01:02.0",
+            "duration": 1800.5,
+            "elapsedDuration": 1900.0,
+            "calories": 210.0,
+            "averageHR": 121.0,
+            "maxHR": 160.0,
+            "trainingEffect": 2.1,
+            "activityTrainingLoad": 35.2,
+        }
+        | summary,
+    }
+
+
+def test_leg_of_a_multisport_activity_is_parsed() -> None:
+    (row,) = leg_rows(leg())
+
+    assert row["activity_id"] == 31
+    assert row["type_key"] == "strength_training"
+    assert row["is_parent"] is False
+    assert row["start_at"] == datetime(2026, 1, 14, 18, 1, 2, tzinfo=UTC)
+    assert row["duration_s"] == 1800.5
+    assert row["avg_hr"] == 121.0
+    assert row["aerobic_training_effect"] == 2.1
+    assert row["training_load"] == 35.2
+    assert row["lap_count"] == 4
+    assert row["location_name"] == "Gym"
+    assert row["distance_m"] is None
+
+
+def test_leg_cadence_uses_the_field_of_the_sport() -> None:
+    (row,) = leg_rows(leg(averageBikeCadence=85.0))
+
+    assert row["avg_cadence"] == 85.0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [None, [], {}, {"activityId": 31}, {"activityId": 31, "summaryDTO": {"duration": 3.0}}],
+)
+def test_leg_without_an_id_or_a_start_gives_no_row(payload: Any) -> None:
+    assert leg_rows(payload) == []
+
+
+def test_legs_are_read_from_the_whole_activity() -> None:
+    assert child_ids({"metadataDTO": {"childIds": [31, 32]}}) == [31, 32]
+    assert child_ids({"childIds": [33]}) == [33]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [None, {}, {"metadataDTO": None}, {"metadataDTO": {"childIds": "31"}}, {"childIds": None}],
+)
+def test_activity_without_legs_has_none(payload: Any) -> None:
+    assert child_ids(payload) == []
+
+
+def test_leg_ids_that_are_not_ids_are_left_out() -> None:
+    assert child_ids({"metadataDTO": {"childIds": [31, "32", True, -1, 0, None]}}) == [31]
+
+
+def test_leg_is_stored_as_an_activity(session: Session, user: User) -> None:
+    normalise(session, user.id, "multisport_leg", leg(), "31")
+
+    stored = session.scalars(select(Activity)).one()
+    assert (stored.activity_id, stored.type_key, stored.is_parent) == (
+        31,
+        "strength_training",
+        False,
+    )
